@@ -19,12 +19,10 @@
         .status-loading { background: #fef08a; color: #854d0e; }
         .status-ready { background: #dcfce7; color: #166534; }
         
-        /* Gabaritos & Pesos */
         .gabarito-grid { display: grid; grid-template-columns: 60px 80px 1fr 1fr 1fr; gap: 8px; align-items: center; font-size: 0.9rem; }
         .gabarito-header { font-weight: bold; background: #f1f5f9; padding: 6px; border-radius: 6px; text-align: center; }
         input[type="number"], input[type="text"], select { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
         
-        /* Câmera e Canvas */
         .camera-box { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; margin: 10px 0; }
         video, canvas { width: 100%; display: block; }
         .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; margin-top: 8px; }
@@ -33,7 +31,6 @@
         .btn-outline { background: transparent; border: 1px solid #94a3b8; color: #334155; }
         .btn-danger { background: var(--danger); color: white; padding: 6px 10px; font-size: 0.8rem; width: auto; }
 
-        /* Tabela de Notas */
         .table-wrap { overflow-x: auto; margin-top: 12px; }
         table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
         th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
@@ -153,7 +150,6 @@
         if (tab === 'notas') renderGradesTable();
     }
 
-    // --- MONTAR INTERFACE DE CONFIGURAÇÃO ---
     function initConfigUI() {
         const container = document.getElementById('configRows');
         container.innerHTML = '';
@@ -183,7 +179,6 @@
         document.getElementById('totalPoints').textContent = sum.toFixed(2);
     }
 
-    // --- CÂMERA E IMAGEM ---
     async function startCamera() {
         try {
             stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
@@ -213,16 +208,18 @@
         img.src = URL.createObjectURL(file);
     }
 
-    // --- VISÃO COMPUTACIONAL (OPENCV) ---
+    // --- VISÃO COMPUTACIONAL CALIBRADA ---
     function processImageElement(sourceEl) {
-        if (!cvReady) return alert('Aguarde o motor OpenCV carregar (verifique se há conexão com a internet no primeiro acesso).');
+        if (!cvReady) return alert('Aguarde o motor OpenCV carregar.');
 
         let src = cv.imread(sourceEl);
         let gray = new cv.Mat();
         let thresh = new cv.Mat();
         cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
         cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
-        cv.adaptiveThreshold(gray, thresh, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 25, 10);
+
+        // Binarização Global Otsu: ignora o interior claro de bolinhas vazias e destaca apenas tinta escura sólida
+        cv.threshold(gray, thresh, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
 
         // 1. Encontrar os 4 quadrados âncora nos cantos
         let contours = new cv.MatVector();
@@ -230,14 +227,17 @@
         cv.findContours(thresh, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
 
         let anchors = [];
+        let minArea = (src.rows * src.cols) * 0.00015; // Proporcional à resolução da foto
+
         for (let i = 0; i < contours.size(); ++i) {
             let cnt = contours.get(i);
             let area = cv.contourArea(cnt);
-            if (area > 150) {
+            if (area > minArea) {
                 let rect = cv.boundingRect(cnt);
                 let aspect = rect.width / rect.height;
                 let extent = area / (rect.width * rect.height);
-                if (aspect > 0.75 && aspect < 1.35 && extent > 0.75) {
+                // Âncoras são quadrados sólidos (preenchimento > 0.78)
+                if (aspect > 0.75 && aspect < 1.35 && extent > 0.78) {
                     anchors.push({
                         x: rect.x + rect.width / 2,
                         y: rect.y + rect.height / 2,
@@ -248,21 +248,25 @@
         }
 
         if (anchors.length < 4) {
-            alert('Não foi possível detectar os 4 quadrados pretos dos cantos do gabarito. Tente enquadrar melhor com boa iluminação.');
+            alert('Não foi possível detectar os 4 quadrados pretos dos cantos do gabarito. Enquadre apenas a área do quadro.');
             src.delete(); gray.delete(); thresh.delete(); contours.delete(); hierarchy.delete();
             return;
         }
 
+        // Seleciona os 4 quadrados de maior área (evita confundir com as bolinhas pintadas internas)
+        anchors.sort((a, b) => b.area - a.area);
+        anchors = anchors.slice(0, 4);
+
         // Ordenar pontos: Top-Left, Top-Right, Bottom-Right, Bottom-Left
         anchors.sort((a, b) => (a.x + a.y) - (b.x + b.y));
         let tl = anchors[0];
-        let br = anchors[anchors.length - 1];
-        let remaining = anchors.slice(1, anchors.length - 1);
+        let br = anchors[3];
+        let remaining = [anchors[1], anchors[2]];
         remaining.sort((a, b) => (a.x - a.y) - (b.x - b.y));
         let bl = remaining[0];
-        let tr = remaining[remaining.length - 1];
+        let tr = remaining[1];
 
-        // 2. Transformação de Perspectiva (Alinhar quadro para proporção exata LaTeX: 1120 x 460 px)
+        // 2. Transformação de Perspectiva (1120 x 460 px)
         let dstW = 1120, dstH = 460;
         let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]);
         let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [25, 25, 1095, 25, 1095, 435, 25, 435]);
@@ -273,10 +277,11 @@
         let warpedColor = new cv.Mat();
         cv.warpPerspective(src, warpedColor, M, new cv.Size(dstW, dstH));
 
-        function getFillRatio(cmX, cmY) {
+        // Mede o preenchimento APENAS do miolo interno da bolinha (raio 11px), ignorando a borda circular (raio 17px)
+        function getInnerFillRatio(cmX, cmY) {
             let px = Math.round(cmX * 100);
             let py = Math.round((4.6 - cmY) * 100);
-            let r = 15;
+            let r = 11; 
             let roi = warped.roi(new cv.Rect(px - r, py - r, r * 2, r * 2));
             let nonZero = cv.countNonZero(roi);
             roi.delete();
@@ -294,7 +299,7 @@
         let maxTypeFill = 0;
         [1, 2, 3].forEach((t, idx) => {
             let tx = 4.2 + idx * 1.4;
-            let fill = getFillRatio(tx, 4.35);
+            let fill = getInnerFillRatio(tx, 4.35);
             if (fill > maxTypeFill) {
                 maxTypeFill = fill;
                 detectedType = t;
@@ -314,21 +319,25 @@
             let qy = 3.6 - rowIdx * 0.58;
             let baseX = isLeft ? 1.6 : 6.8;
 
+            // Calcula o preenchimento interno de cada uma das 5 opções
+            let fills = opts.map((opt, oi) => ({
+                opt: opt,
+                idx: oi,
+                fill: getInnerFillRatio(baseX + oi * 0.75, qy)
+            }));
+
+            // Ordena da mais preenchida para a menos preenchida
+            let sorted = [...fills].sort((a, b) => b.fill - a.fill);
             let bestOpt = '-';
-            let maxFill = 0.38;
-            let markedCount = 0;
 
-            opts.forEach((opt, oi) => {
-                let qx = baseX + oi * 0.75;
-                let fill = getFillRatio(qx, qy);
-                if (fill > 0.38) markedCount++;
-                if (fill > maxFill) {
-                    maxFill = fill;
-                    bestOpt = opt;
+            // Uma bolinha pintada tem miolo > 45% preenchido e é nitidamente mais escura que a segunda opção
+            if (sorted[0].fill > 0.45) {
+                if (sorted[1].fill > 0.45 && (sorted[0].fill - sorted[1].fill) < 0.25) {
+                    bestOpt = 'X'; // Duas bolinhas pintadas de verdade (rasura)
+                } else {
+                    bestOpt = sorted[0].opt;
                 }
-            });
-
-            if (markedCount > 1) bestOpt = 'X';
+            }
 
             studentAnswers.push(bestOpt);
             let correctOpt = config.keys[detectedType][q - 1];
@@ -370,7 +379,6 @@
         srcTri.delete(); dstTri.delete(); M.delete(); warped.delete(); warpedColor.delete();
     }
 
-    // --- SALVAR E EXPORTAR NOTAS ---
     function saveCurrentGrade() {
         if (!lastDetection) return;
         lastDetection.name = document.getElementById('studentName').value.trim() || 'Aluno sem nome';
