@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Corretor OMR - 3 Gabaritos</title>
+    <script async src="https://docs.opencv.org/4.8.0/opencv.js" onload="onOpenCvReady();"></script>
+    <style>
+        :root { --primary: #2563eb; --success: #16a34a; --danger: #dc2626; --bg: #f8fafc; --card: #ffffff; }
+        body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: #1e293b; margin: 0; padding: 12px; }
+        .container { max-width: 800px; margin: 0 auto; }
+        h1 { font-size: 1.3rem; margin: 0 0 12px 0; text-align: center; color: #0f172a; }
+        .tabs { display: flex; gap: 6px; margin-bottom: 14px; }
+        .tab-btn { flex: 1; padding: 10px; border: none; border-radius: 8px; background: #e2e8f0; font-weight: 600; cursor: pointer; }
+        .tab-btn.active { background: var(--primary); color: white; }
+        .section { display: none; background: var(--card); padding: 16px; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .section.active { display: block; }
+        .status-badge { display: inline-block; padding: 4px 10px; border-radius: 99px; font-size: 0.8rem; font-weight: 600; margin-bottom: 10px; }
+        .status-loading { background: #fef08a; color: #854d0e; }
+        .status-ready { background: #dcfce7; color: #166534; }
+        
+        /* Gabaritos & Pesos */
+        .gabarito-grid { display: grid; grid-template-columns: 60px 80px 1fr 1fr 1fr; gap: 8px; align-items: center; font-size: 0.9rem; }
+        .gabarito-header { font-weight: bold; background: #f1f5f9; padding: 6px; border-radius: 6px; text-align: center; }
+        input[type="number"], input[type="text"], select { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+        
+        /* Câmera e Canvas */
+        .camera-box { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; margin: 10px 0; }
+        video, canvas { width: 100%; display: block; }
+        .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; margin-top: 8px; }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-success { background: var(--success); color: white; }
+        .btn-outline { background: transparent; border: 1px solid #94a3b8; color: #334155; }
+        .btn-danger { background: var(--danger); color: white; padding: 6px 10px; font-size: 0.8rem; width: auto; }
+
+        /* Tabela de Notas */
+        .table-wrap { overflow-x: auto; margin-top: 12px; }
+        table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+        th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
+        th { background: #f1f5f9; }
+        .res-box { background: #f1f5f9; padding: 12px; border-radius: 8px; margin-top: 10px; border-left: 4px solid var(--primary); }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Corretor de Provas OMR</h1>
+    <div style="text-align: center;">
+        <span id="cvStatus" class="status-badge status-loading">Carregando motor de visão (OpenCV)...</span>
+    </div>
+
+    <div class="tabs">
+        <button class="tab-btn active" onclick="switchTab('corrigir', this)">1. Corrigir</button>
+        <button class="tab-btn" onclick="switchTab('config', this)">2. Gabaritos & Valores</button>
+        <button class="tab-btn" onclick="switchTab('notas', this)">3. Notas (<span id="countNotas">0</span>)</button>
+    </div>
+
+    <!-- ABA 1: CORRIGIR -->
+    <div id="tab-corrigir" class="section active">
+        <label><strong>Nome do Aluno:</strong></label>
+        <input type="text" id="studentName" placeholder="Digite o nome ou matrícula..." style="margin: 6px 0 12px 0;">
+
+        <div style="display: flex; gap: 8px;">
+            <button class="btn btn-primary" onclick="startCamera()">Abrir Câmera</button>
+            <label class="btn btn-outline" style="text-align: center; margin-top: 8px; cursor: pointer;">
+                Carregar Foto
+                <input type="file" accept="image/*" onchange="processUploadedImage(event)" style="display: none;">
+            </label>
+        </div>
+
+        <div class="camera-box" id="videoContainer" style="display:none;">
+            <video id="videoInput" playsinline></video>
+            <button class="btn btn-success" onclick="captureAndProcess()" style="border-radius: 0;">CAPTURAR E CORRIGIR</button>
+        </div>
+
+        <canvas id="outputCanvas" style="display:none; margin-top:10px; border-radius:8px; border: 2px solid #cbd5e1;"></canvas>
+
+        <div id="resultPanel" class="res-box" style="display:none;">
+            <div id="resultSummary"></div>
+            <button class="btn btn-success" onclick="saveCurrentGrade()">Salvar Nota na Tabela</button>
+        </div>
+    </div>
+
+    <!-- ABA 2: CONFIGURAÇÃO DOS 3 GABARITOS E VALORES -->
+    <div id="tab-config" class="section">
+        <p style="font-size: 0.85rem; color: #475569; margin-top: 0;">
+            Defina o valor de cada questão e as respostas corretas para os 3 tipos de prova. Tudo é salvo automaticamente no aparelho.
+        </p>
+        <div class="gabarito-grid">
+            <div class="gabarito-header">Questão</div>
+            <div class="gabarito-header">Valor</div>
+            <div class="gabarito-header">Tipo 1</div>
+            <div class="gabarito-header">Tipo 2</div>
+            <div class="gabarito-header">Tipo 3</div>
+        </div>
+        <div id="configRows" class="gabarito-grid" style="margin-top: 8px;"></div>
+        <div style="margin-top: 12px; font-weight: bold; text-align: right;">
+            Total da Prova: <span id="totalPoints">10.00</span> pts
+        </div>
+    </div>
+
+    <!-- ABA 3: TABELA DE NOTAS -->
+    <div id="tab-notas" class="section">
+        <div style="display: flex; gap: 8px;">
+            <button class="btn btn-success" onclick="exportCSV()">Exportar Excel / CSV</button>
+            <button class="btn btn-outline" onclick="clearAllGrades()">Limpar Tudo</button>
+        </div>
+        <div class="table-wrap">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Aluno</th>
+                        <th>Tipo</th>
+                        <th>Nota</th>
+                        <th>Acertos</th>
+                        <th>Respostas Lidas</th>
+                        <th>Ação</th>
+                    </tr>
+                </thead>
+                <tbody id="gradesTableBody"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<script>
+    let cvReady = false;
+    let stream = null;
+    let lastDetection = null;
+
+    let config = JSON.parse(localStorage.getItem('omr_config')) || {
+        weights: Array(10).fill(1.0),
+        keys: {
+            1: Array(10).fill('A'),
+            2: Array(10).fill('B'),
+            3: Array(10).fill('C')
+        }
+    };
+    let grades = JSON.parse(localStorage.getItem('omr_grades')) || [];
+
+    function onOpenCvReady() {
+        cvReady = true;
+        const badge = document.getElementById('cvStatus');
+        badge.textContent = 'Motor de Visão Pronto';
+        badge.className = 'status-badge status-ready';
+    }
+
+    function switchTab(tab, btnElement) {
+        document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('tab-' + tab).classList.add('active');
+        if (btnElement) btnElement.classList.add('active');
+        if (tab === 'notas') renderGradesTable();
+    }
+
+    // --- MONTAR INTERFACE DE CONFIGURAÇÃO ---
+    function initConfigUI() {
+        const container = document.getElementById('configRows');
+        container.innerHTML = '';
+        for (let i = 0; i < 10; i++) {
+            container.innerHTML += `
+                <div style="text-align:center; font-weight:bold;">Q${String(i+1).padStart(2,'0')}</div>
+                <input type="number" step="0.1" min="0" value="${config.weights[i]}" onchange="updateConfig(${i}, 'w', this.value)">
+                ${[1, 2, 3].map(t => `
+                    <select onchange="updateConfig(${i}, ${t}, this.value)">
+                        ${['A','B','C','D','E'].map(opt => `<option value="${opt}" ${config.keys[t][i] === opt ? 'selected' : ''}>${opt}</option>`).join('')}
+                    </select>
+                `).join('')}
+            `;
+        }
+        calcTotalPoints();
+    }
+
+    function updateConfig(qIdx, field, val) {
+        if (field === 'w') config.weights[qIdx] = parseFloat(val) || 0;
+        else config.keys[field][qIdx] = val;
+        localStorage.setItem('omr_config', JSON.stringify(config));
+        calcTotalPoints();
+    }
+
+    function calcTotalPoints() {
+        const sum = config.weights.reduce((a, b) => a + b, 0);
+        document.getElementById('totalPoints').textContent = sum.toFixed(2);
+    }
+
+    // --- CÂMERA E IMAGEM ---
+    async function startCamera() {
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+            const video = document.getElementById('videoInput');
+            video.srcObject = stream;
+            video.play();
+            document.getElementById('videoContainer').style.display = 'block';
+        } catch (err) {
+            alert('Erro ao acessar câmera. Verifique se o site está em HTTPS ou use o botão "Carregar Foto".');
+        }
+    }
+
+    function captureAndProcess() {
+        const video = document.getElementById('videoInput');
+        const tempCanvas = document.createElement('canvas');
+        tempCanvas.width = video.videoWidth;
+        tempCanvas.height = video.videoHeight;
+        tempCanvas.getContext('2d').drawImage(video, 0, 0);
+        processImageElement(tempCanvas);
+    }
+
+    function processUploadedImage(e) {
+        const file = e.target.files[0];
+        if (!file) return;
+        const img = new Image();
+        img.onload = () => processImageElement(img);
+        img.src = URL.createObjectURL(file);
+    }
+
+    // --- VISÃO COMPUTACIONAL (OPENCV) ---
+    function processImageElement(sourceEl) {
+        if (!cvReady) return alert('Aguarde o motor OpenCV carregar (verifique se há conexão com a internet no primeiro acesso).');
+
+        let src = cv.imread(sourceEl);
+        let gray = new cv.Mat();
+        let thresh = new cv.Mat();
+        cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+        cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+        cv.adaptiveThreshold(gray, thresh, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 25, 10);
+
+        // 1. Encontrar os 4 quadrados âncora nos cantos
+        let contours = new cv.MatVector();
+        let hierarchy = new cv.Mat();
+        cv.findContours(thresh, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+        let anchors = [];
+        for (let i = 0; i < contours.size(); ++i) {
+            let cnt = contours.get(i);
+            let area = cv.contourArea(cnt);
+            if (area > 150) {
+                let rect = cv.boundingRect(cnt);
+                let aspect = rect.width / rect.height;
+                let extent = area / (rect.width * rect.height);
+                if (aspect > 0.75 && aspect < 1.35 && extent > 0.75) {
+                    anchors.push({
+                        x: rect.x + rect.width / 2,
+                        y: rect.y + rect.height / 2,
+                        area: area
+                    });
+                }
+            }
+        }
+
+        if (anchors.length < 4) {
+            alert('Não foi possível detectar os 4 quadrados pretos dos cantos do gabarito. Tente enquadrar melhor com boa iluminação.');
+            src.delete(); gray.delete(); thresh.delete(); contours.delete(); hierarchy.delete();
+            return;
+        }
+
+        // Ordenar pontos: Top-Left, Top-Right, Bottom-Right, Bottom-Left
+        anchors.sort((a, b) => (a.x + a.y) - (b.x + b.y));
+        let tl = anchors[0];
+        let br = anchors[anchors.length - 1];
+        let remaining = anchors.slice(1, anchors.length - 1);
+        remaining.sort((a, b) => (a.x - a.y) - (b.x - b.y));
+        let bl = remaining[0];
+        let tr = remaining[remaining.length - 1];
+
+        // 2. Transformação de Perspectiva (Alinhar quadro para proporção exata LaTeX: 1120 x 460 px)
+        let dstW = 1120, dstH = 460;
+        let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]);
+        let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [25, 25, 1095, 25, 1095, 435, 25, 435]);
+        let M = cv.getPerspectiveTransform(srcTri, dstTri);
+        let warped = new cv.Mat();
+        cv.warpPerspective(thresh, warped, M, new cv.Size(dstW, dstH));
+
+        let warpedColor = new cv.Mat();
+        cv.warpPerspective(src, warpedColor, M, new cv.Size(dstW, dstH));
+
+        function getFillRatio(cmX, cmY) {
+            let px = Math.round(cmX * 100);
+            let py = Math.round((4.6 - cmY) * 100);
+            let r = 15;
+            let roi = warped.roi(new cv.Rect(px - r, py - r, r * 2, r * 2));
+            let nonZero = cv.countNonZero(roi);
+            roi.delete();
+            return nonZero / ((r * 2) * (r * 2));
+        }
+
+        function drawFeedback(cmX, cmY, color) {
+            let px = Math.round(cmX * 100);
+            let py = Math.round((4.6 - cmY) * 100);
+            cv.circle(warpedColor, new cv.Point(px, py), 18, color, 4);
+        }
+
+        // 3. Ler Tipo de Prova (1, 2 ou 3)
+        let detectedType = 1;
+        let maxTypeFill = 0;
+        [1, 2, 3].forEach((t, idx) => {
+            let tx = 4.2 + idx * 1.4;
+            let fill = getFillRatio(tx, 4.35);
+            if (fill > maxTypeFill) {
+                maxTypeFill = fill;
+                detectedType = t;
+            }
+        });
+        drawFeedback(4.2 + (detectedType - 1) * 1.4, 4.35, [37, 99, 235, 255]); // Azul
+
+        // 4. Ler as 10 Questões e Calcular Nota
+        const opts = ['A', 'B', 'C', 'D', 'E'];
+        let studentAnswers = [];
+        let score = 0;
+        let hits = 0;
+
+        for (let q = 1; q <= 10; q++) {
+            let isLeft = q <= 5;
+            let rowIdx = isLeft ? q : (q - 5);
+            let qy = 3.6 - rowIdx * 0.58;
+            let baseX = isLeft ? 1.6 : 6.8;
+
+            let bestOpt = '-';
+            let maxFill = 0.38;
+            let markedCount = 0;
+
+            opts.forEach((opt, oi) => {
+                let qx = baseX + oi * 0.75;
+                let fill = getFillRatio(qx, qy);
+                if (fill > 0.38) markedCount++;
+                if (fill > maxFill) {
+                    maxFill = fill;
+                    bestOpt = opt;
+                }
+            });
+
+            if (markedCount > 1) bestOpt = 'X';
+
+            studentAnswers.push(bestOpt);
+            let correctOpt = config.keys[detectedType][q - 1];
+            let correctIdx = opts.indexOf(correctOpt);
+
+            if (bestOpt === correctOpt) {
+                score += config.weights[q - 1];
+                hits++;
+                drawFeedback(baseX + correctIdx * 0.75, qy, [22, 163, 74, 255]); // Verde
+            } else {
+                if (bestOpt !== '-' && bestOpt !== 'X') {
+                    let markedIdx = opts.indexOf(bestOpt);
+                    drawFeedback(baseX + markedIdx * 0.75, qy, [220, 38, 38, 255]); // Vermelho
+                }
+                drawFeedback(baseX + correctIdx * 0.75, qy, [234, 179, 8, 255]); // Amarelo
+            }
+        }
+
+        const outCanvas = document.getElementById('outputCanvas');
+        outCanvas.style.display = 'block';
+        cv.imshow('outputCanvas', warpedColor);
+
+        lastDetection = {
+            name: document.getElementById('studentName').value.trim() || 'Aluno sem nome',
+            type: detectedType,
+            score: Number(score.toFixed(2)),
+            hits: hits,
+            answers: studentAnswers.join(' ')
+        };
+
+        document.getElementById('resultPanel').style.display = 'block';
+        document.getElementById('resultSummary').innerHTML = `
+            <strong>Prova Identificada:</strong> Tipo ${detectedType}<br>
+            <strong>Nota Final:</strong> <span style="font-size:1.2rem; color:var(--primary); font-weight:bold;">${lastDetection.score}</span> (${hits}/10 acertos)<br>
+            <strong>Leitura:</strong> <code>${lastDetection.answers}</code>
+        `;
+
+        src.delete(); gray.delete(); thresh.delete(); contours.delete(); hierarchy.delete();
+        srcTri.delete(); dstTri.delete(); M.delete(); warped.delete(); warpedColor.delete();
+    }
+
+    // --- SALVAR E EXPORTAR NOTAS ---
+    function saveCurrentGrade() {
+        if (!lastDetection) return;
+        lastDetection.name = document.getElementById('studentName').value.trim() || 'Aluno sem nome';
+        grades.push(lastDetection);
+        localStorage.setItem('omr_grades', JSON.stringify(grades));
+
+        document.getElementById('studentName').value = '';
+        document.getElementById('resultPanel').style.display = 'none';
+        document.getElementById('outputCanvas').style.display = 'none';
+        updateCount();
+        alert(`Nota de ${lastDetection.name} salva!`);
+    }
+
+    function renderGradesTable() {
+        const tbody = document.getElementById('gradesTableBody');
+        tbody.innerHTML = grades.map((g, i) => `
+            <tr>
+                <td><strong>${g.name}</strong></td>
+                <td>Tipo ${g.type}</td>
+                <td><strong>${String(g.score).replace('.', ',')}</strong></td>
+                <td>${g.hits}/10</td>
+                <td><code>${g.answers}</code></td>
+                <td><button class="btn btn-danger" onclick="deleteGrade(${i})">X</button></td>
+            </tr>
+        `).join('');
+    }
+
+    function deleteGrade(idx) {
+        grades.splice(idx, 1);
+        localStorage.setItem('omr_grades', JSON.stringify(grades));
+        renderGradesTable();
+        updateCount();
+    }
+
+    function clearAllGrades() {
+        if (confirm('Apagar todas as notas salvas?')) {
+            grades = [];
+            localStorage.setItem('omr_grades', JSON.stringify(grades));
+            renderGradesTable();
+            updateCount();
+        }
+    }
+
+    function updateCount() {
+        document.getElementById('countNotas').textContent = grades.length;
+    }
+
+    function exportCSV() {
+        if (grades.length === 0) return alert('Nenhuma nota salva para exportar.');
+        let csv = '\uFEFFAluno;Tipo de Prova;Nota;Acertos;Respostas Lidas\n';
+        grades.forEach(g => {
+            csv += `"${g.name}";Tipo ${g.type};${String(g.score).replace('.', ',')};${g.hits};"${g.answers}"\n`;
+        });
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(blob);
+        link.download = `notas_provas_${new Date().toISOString().slice(0,10)}.csv`;
+        link.click();
+    }
+
+    initConfigUI();
+    updateCount();
+</script>
+
+</body>
+</html>
