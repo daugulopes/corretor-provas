@@ -6,7 +6,7 @@
     <title>Corretor OMR - 3 Gabaritos</title>
     <script async src="https://docs.opencv.org/4.8.0/opencv.js" onload="onOpenCvReady();"></script>
     <style>
-        :root { --primary: #2563eb; --success: #16a34a; --danger: #dc2626; --bg: #f8fafc; --card: #ffffff; }
+        :root { --primary: #2563eb; --success: #16a34a; --danger: #dc2626; --warning: #d97706; --bg: #f8fafc; --card: #ffffff; }
         body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: #1e293b; margin: 0; padding: 12px; }
         .container { max-width: 800px; margin: 0 auto; }
         h1 { font-size: 1.3rem; margin: 0 0 12px 0; text-align: center; color: #0f172a; }
@@ -19,10 +19,14 @@
         .status-loading { background: #fef08a; color: #854d0e; }
         .status-ready { background: #dcfce7; color: #166534; }
         
-        .gabarito-grid { display: grid; grid-template-columns: 60px 80px 1fr 1fr 1fr; gap: 8px; align-items: center; font-size: 0.9rem; }
-        .gabarito-header { font-weight: bold; background: #f1f5f9; padding: 6px; border-radius: 6px; text-align: center; }
-        input[type="number"], input[type="text"], select { width: 100%; padding: 8px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+        /* Gabaritos & Pesos */
+        .gabarito-grid { display: grid; grid-template-columns: 52px 72px 1fr 1fr 1fr 62px; gap: 6px; align-items: center; font-size: 0.88rem; }
+        .gabarito-header { font-weight: bold; background: #f1f5f9; padding: 6px 4px; border-radius: 6px; text-align: center; font-size: 0.8rem; }
+        input[type="number"], input[type="text"], select { width: 100%; padding: 7px 6px; border: 1px solid #cbd5e1; border-radius: 6px; box-sizing: border-box; }
+        .open-check-wrap { display: flex; justify-content: center; align-items: center; }
+        .open-check { width: 20px; height: 20px; accent-color: var(--primary); cursor: pointer; }
         
+        /* Câmera e Canvas */
         .camera-box { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; margin: 10px 0; }
         video, canvas { width: 100%; display: block; }
         .btn { width: 100%; padding: 12px; border: none; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; margin-top: 8px; }
@@ -31,11 +35,21 @@
         .btn-outline { background: transparent; border: 1px solid #94a3b8; color: #334155; }
         .btn-danger { background: var(--danger); color: white; padding: 6px 10px; font-size: 0.8rem; width: auto; }
 
+        /* Tabela de Notas */
         .table-wrap { overflow-x: auto; margin-top: 12px; }
         table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
         th, td { border: 1px solid #e2e8f0; padding: 8px; text-align: left; }
         th { background: #f1f5f9; }
         .res-box { background: #f1f5f9; padding: 12px; border-radius: 8px; margin-top: 10px; border-left: 4px solid var(--primary); }
+
+        /* Botões de Zerar Questão por Falta de Resolução */
+        .void-box { margin-top: 12px; padding-top: 10px; border-top: 1px dashed #cbd5e1; }
+        .void-title { font-size: 0.85rem; font-weight: 700; color: #334155; margin-bottom: 6px; display: block; }
+        .void-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+        .void-btn { padding: 8px 4px; border: 1px solid #cbd5e1; border-radius: 6px; background: #ffffff; font-weight: 600; font-size: 0.85rem; cursor: pointer; color: #334155; transition: all 0.15s; position: relative; }
+        .void-btn.is-open { border-color: #93c5fd; background: #eff6ff; color: #1e40af; }
+        .void-btn.voided { background: #fee2e2; border-color: var(--danger); color: var(--danger); text-decoration: line-through; }
+        .void-hint { font-size: 0.78rem; color: #64748b; margin-top: 6px; display: block; }
     </style>
 </head>
 <body>
@@ -74,21 +88,30 @@
 
         <div id="resultPanel" class="res-box" style="display:none;">
             <div id="resultSummary"></div>
-            <button class="btn btn-success" onclick="saveCurrentGrade()">Salvar Nota na Tabela</button>
+            
+            <!-- Seletor rápido de questões zeradas por falta de resolução -->
+            <div class="void-box">
+                <span class="void-title">Zerar questão sem resolução (toque para anular):</span>
+                <div class="void-grid" id="voidButtonsContainer"></div>
+                <span class="void-hint" id="voidHintText"></span>
+            </div>
+
+            <button class="btn btn-success" onclick="saveCurrentGrade()" style="margin-top: 12px;">Salvar Nota na Tabela</button>
         </div>
     </div>
 
-    <!-- ABA 2: CONFIGURAÇÃO DOS 3 GABARITOS E VALORES -->
+    <!-- ABA 2: CONFIGURAÇÃO DOS 3 GABARITOS, VALORES E QUESTÕES ABERTAS -->
     <div id="tab-config" class="section">
         <p style="font-size: 0.85rem; color: #475569; margin-top: 0;">
-            Defina o valor de cada questão e as respostas corretas para os 3 tipos de prova. Tudo é salvo automaticamente no aparelho.
+            Defina o valor, as respostas corretas e marque a coluna <strong>Aberta</strong> nas questões que exigem resolução escrita.
         </p>
         <div class="gabarito-grid">
-            <div class="gabarito-header">Questão</div>
+            <div class="gabarito-header">Quest.</div>
             <div class="gabarito-header">Valor</div>
             <div class="gabarito-header">Tipo 1</div>
             <div class="gabarito-header">Tipo 2</div>
             <div class="gabarito-header">Tipo 3</div>
+            <div class="gabarito-header">Aberta</div>
         </div>
         <div id="configRows" class="gabarito-grid" style="margin-top: 8px;"></div>
         <div style="margin-top: 12px; font-weight: bold; text-align: right;">
@@ -110,6 +133,7 @@
                         <th>Tipo</th>
                         <th>Nota</th>
                         <th>Acertos</th>
+                        <th>Zeradas</th>
                         <th>Respostas Lidas</th>
                         <th>Ação</th>
                     </tr>
@@ -125,13 +149,15 @@
     let stream = null;
     let lastDetection = null;
 
-    let config = JSON.parse(localStorage.getItem('omr_config')) || {
-        weights: Array(10).fill(1.0),
-        keys: {
+    let savedConfig = JSON.parse(localStorage.getItem('omr_config')) || {};
+    let config = {
+        weights: savedConfig.weights || Array(10).fill(1.0),
+        keys: savedConfig.keys || {
             1: Array(10).fill('A'),
             2: Array(10).fill('B'),
             3: Array(10).fill('C')
-        }
+        },
+        openQuestions: savedConfig.openQuestions || Array(10).fill(false)
     };
     let grades = JSON.parse(localStorage.getItem('omr_grades')) || [];
 
@@ -150,6 +176,7 @@
         if (tab === 'notas') renderGradesTable();
     }
 
+    // --- MONTAR INTERFACE DE CONFIGURAÇÃO ---
     function initConfigUI() {
         const container = document.getElementById('configRows');
         container.innerHTML = '';
@@ -162,6 +189,9 @@
                         ${['A','B','C','D','E'].map(opt => `<option value="${opt}" ${config.keys[t][i] === opt ? 'selected' : ''}>${opt}</option>`).join('')}
                     </select>
                 `).join('')}
+                <div class="open-check-wrap">
+                    <input type="checkbox" class="open-check" ${config.openQuestions[i] ? 'checked' : ''} onchange="updateConfig(${i}, 'open', this.checked)">
+                </div>
             `;
         }
         calcTotalPoints();
@@ -169,9 +199,12 @@
 
     function updateConfig(qIdx, field, val) {
         if (field === 'w') config.weights[qIdx] = parseFloat(val) || 0;
+        else if (field === 'open') config.openQuestions[qIdx] = Boolean(val);
         else config.keys[field][qIdx] = val;
+        
         localStorage.setItem('omr_config', JSON.stringify(config));
         calcTotalPoints();
+        if (lastDetection) renderVoidButtons();
     }
 
     function calcTotalPoints() {
@@ -179,6 +212,7 @@
         document.getElementById('totalPoints').textContent = sum.toFixed(2);
     }
 
+    // --- CÂMERA E IMAGEM ---
     async function startCamera() {
         try {
             stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
@@ -208,7 +242,7 @@
         img.src = URL.createObjectURL(file);
     }
 
-    // --- VISÃO COMPUTACIONAL CALIBRADA ---
+    // --- VISÃO COMPUTACIONAL (OPENCV - OTSU GLOBAL) ---
     function processImageElement(sourceEl) {
         if (!cvReady) return alert('Aguarde o motor OpenCV carregar.');
 
@@ -217,27 +251,22 @@
         let thresh = new cv.Mat();
         cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
         cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
-
-        // Binarização Global Otsu: ignora o interior claro de bolinhas vazias e destaca apenas tinta escura sólida
+        
         cv.threshold(gray, thresh, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
 
-        // 1. Encontrar os 4 quadrados âncora nos cantos
         let contours = new cv.MatVector();
         let hierarchy = new cv.Mat();
         cv.findContours(thresh, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
 
         let anchors = [];
-        let minArea = (src.rows * src.cols) * 0.00015; // Proporcional à resolução da foto
-
         for (let i = 0; i < contours.size(); ++i) {
             let cnt = contours.get(i);
             let area = cv.contourArea(cnt);
-            if (area > minArea) {
+            if (area > 120) {
                 let rect = cv.boundingRect(cnt);
                 let aspect = rect.width / rect.height;
                 let extent = area / (rect.width * rect.height);
-                // Âncoras são quadrados sólidos (preenchimento > 0.78)
-                if (aspect > 0.75 && aspect < 1.35 && extent > 0.78) {
+                if (aspect > 0.7 && aspect < 1.4 && extent > 0.72) {
                     anchors.push({
                         x: rect.x + rect.width / 2,
                         y: rect.y + rect.height / 2,
@@ -248,40 +277,37 @@
         }
 
         if (anchors.length < 4) {
-            alert('Não foi possível detectar os 4 quadrados pretos dos cantos do gabarito. Enquadre apenas a área do quadro.');
+            alert('Não foi possível detectar os 4 quadrados pretos dos cantos do gabarito. Tente enquadrar melhor com boa iluminação.');
             src.delete(); gray.delete(); thresh.delete(); contours.delete(); hierarchy.delete();
             return;
         }
 
-        // Seleciona os 4 quadrados de maior área (evita confundir com as bolinhas pintadas internas)
-        anchors.sort((a, b) => b.area - a.area);
-        anchors = anchors.slice(0, 4);
-
-        // Ordenar pontos: Top-Left, Top-Right, Bottom-Right, Bottom-Left
         anchors.sort((a, b) => (a.x + a.y) - (b.x + b.y));
         let tl = anchors[0];
-        let br = anchors[3];
-        let remaining = [anchors[1], anchors[2]];
+        let br = anchors[anchors.length - 1];
+        let remaining = anchors.slice(1, anchors.length - 1);
         remaining.sort((a, b) => (a.x - a.y) - (b.x - b.y));
         let bl = remaining[0];
-        let tr = remaining[1];
+        let tr = remaining[remaining.length - 1];
 
-        // 2. Transformação de Perspectiva (1120 x 460 px)
         let dstW = 1120, dstH = 460;
         let srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [tl.x, tl.y, tr.x, tr.y, br.x, br.y, bl.x, bl.y]);
         let dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [25, 25, 1095, 25, 1095, 435, 25, 435]);
         let M = cv.getPerspectiveTransform(srcTri, dstTri);
+
+        let warpedGray = new cv.Mat();
+        cv.warpPerspective(gray, warpedGray, M, new cv.Size(dstW, dstH));
+
         let warped = new cv.Mat();
-        cv.warpPerspective(thresh, warped, M, new cv.Size(dstW, dstH));
+        cv.threshold(warpedGray, warped, 0, 255, cv.THRESH_BINARY_INV + cv.THRESH_OTSU);
 
         let warpedColor = new cv.Mat();
         cv.warpPerspective(src, warpedColor, M, new cv.Size(dstW, dstH));
 
-        // Mede o preenchimento APENAS do miolo interno da bolinha (raio 11px), ignorando a borda circular (raio 17px)
-        function getInnerFillRatio(cmX, cmY) {
+        function getFillRatio(cmX, cmY) {
             let px = Math.round(cmX * 100);
             let py = Math.round((4.6 - cmY) * 100);
-            let r = 11; 
+            let r = 11;
             let roi = warped.roi(new cv.Rect(px - r, py - r, r * 2, r * 2));
             let nonZero = cv.countNonZero(roi);
             roi.delete();
@@ -294,24 +320,22 @@
             cv.circle(warpedColor, new cv.Point(px, py), 18, color, 4);
         }
 
-        // 3. Ler Tipo de Prova (1, 2 ou 3)
+        // Ler Tipo de Prova (1, 2 ou 3)
         let detectedType = 1;
         let maxTypeFill = 0;
         [1, 2, 3].forEach((t, idx) => {
             let tx = 4.2 + idx * 1.4;
-            let fill = getInnerFillRatio(tx, 4.35);
+            let fill = getFillRatio(tx, 4.35);
             if (fill > maxTypeFill) {
                 maxTypeFill = fill;
                 detectedType = t;
             }
         });
-        drawFeedback(4.2 + (detectedType - 1) * 1.4, 4.35, [37, 99, 235, 255]); // Azul
+        drawFeedback(4.2 + (detectedType - 1) * 1.4, 4.35, [37, 99, 235, 255]);
 
-        // 4. Ler as 10 Questões e Calcular Nota
+        // Ler as 10 Questões
         const opts = ['A', 'B', 'C', 'D', 'E'];
         let studentAnswers = [];
-        let score = 0;
-        let hits = 0;
 
         for (let q = 1; q <= 10; q++) {
             let isLeft = q <= 5;
@@ -319,23 +343,22 @@
             let qy = 3.6 - rowIdx * 0.58;
             let baseX = isLeft ? 1.6 : 6.8;
 
-            // Calcula o preenchimento interno de cada uma das 5 opções
             let fills = opts.map((opt, oi) => ({
                 opt: opt,
                 idx: oi,
-                fill: getInnerFillRatio(baseX + oi * 0.75, qy)
+                val: getFillRatio(baseX + oi * 0.75, qy)
             }));
 
-            // Ordena da mais preenchida para a menos preenchida
-            let sorted = [...fills].sort((a, b) => b.fill - a.fill);
-            let bestOpt = '-';
+            let sorted = [...fills].sort((a, b) => b.val - a.val);
+            let best = sorted[0];
+            let second = sorted[1];
 
-            // Uma bolinha pintada tem miolo > 45% preenchido e é nitidamente mais escura que a segunda opção
-            if (sorted[0].fill > 0.45) {
-                if (sorted[1].fill > 0.45 && (sorted[0].fill - sorted[1].fill) < 0.25) {
-                    bestOpt = 'X'; // Duas bolinhas pintadas de verdade (rasura)
+            let bestOpt = '-';
+            if (best.val > 0.42) {
+                if (second.val > 0.42 && (best.val - second.val) < 0.20) {
+                    bestOpt = 'X';
                 } else {
-                    bestOpt = sorted[0].opt;
+                    bestOpt = best.opt;
                 }
             }
 
@@ -344,15 +367,13 @@
             let correctIdx = opts.indexOf(correctOpt);
 
             if (bestOpt === correctOpt) {
-                score += config.weights[q - 1];
-                hits++;
-                drawFeedback(baseX + correctIdx * 0.75, qy, [22, 163, 74, 255]); // Verde
+                drawFeedback(baseX + correctIdx * 0.75, qy, [22, 163, 74, 255]);
             } else {
                 if (bestOpt !== '-' && bestOpt !== 'X') {
                     let markedIdx = opts.indexOf(bestOpt);
-                    drawFeedback(baseX + markedIdx * 0.75, qy, [220, 38, 38, 255]); // Vermelho
+                    drawFeedback(baseX + markedIdx * 0.75, qy, [220, 38, 38, 255]);
                 }
-                drawFeedback(baseX + correctIdx * 0.75, qy, [234, 179, 8, 255]); // Amarelo
+                drawFeedback(baseX + correctIdx * 0.75, qy, [234, 179, 8, 255]);
             }
         }
 
@@ -363,33 +384,116 @@
         lastDetection = {
             name: document.getElementById('studentName').value.trim() || 'Aluno sem nome',
             type: detectedType,
-            score: Number(score.toFixed(2)),
-            hits: hits,
-            answers: studentAnswers.join(' ')
+            rawAnswers: studentAnswers,
+            voided: Array(10).fill(false),
+            score: 0,
+            hits: 0,
+            answers: ''
         };
 
+        renderVoidButtons();
+        recalculateCurrentDetection();
         document.getElementById('resultPanel').style.display = 'block';
-        document.getElementById('resultSummary').innerHTML = `
-            <strong>Prova Identificada:</strong> Tipo ${detectedType}<br>
-            <strong>Nota Final:</strong> <span style="font-size:1.2rem; color:var(--primary); font-weight:bold;">${lastDetection.score}</span> (${hits}/10 acertos)<br>
-            <strong>Leitura:</strong> <code>${lastDetection.answers}</code>
-        `;
 
         src.delete(); gray.delete(); thresh.delete(); contours.delete(); hierarchy.delete();
-        srcTri.delete(); dstTri.delete(); M.delete(); warped.delete(); warpedColor.delete();
+        srcTri.delete(); dstTri.delete(); M.delete(); warpedGray.delete(); warped.delete(); warpedColor.delete();
     }
 
+    // --- CONTROLE DE QUESTÕES ZERADAS POR FALTA DE RESOLUÇÃO ---
+    function renderVoidButtons() {
+        const container = document.getElementById('voidButtonsContainer');
+        const hintEl = document.getElementById('voidHintText');
+        container.innerHTML = '';
+        let hasOpenConfigured = false;
+
+        for (let i = 0; i < 10; i++) {
+            const isVoided = lastDetection.voided[i];
+            const isOpen = config.openQuestions[i];
+            if (isOpen) hasOpenConfigured = true;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            let classes = 'void-btn';
+            if (isVoided) classes += ' voided';
+            else if (isOpen) classes += ' is-open';
+
+            btn.className = classes;
+            btn.textContent = `Q${String(i + 1).padStart(2, '0')}${isOpen ? '*' : ''}`;
+            btn.onclick = () => toggleVoidQuestion(i);
+            container.appendChild(btn);
+        }
+
+        hintEl.textContent = hasOpenConfigured
+            ? '* Botões destacados em azul são as questões abertas pré-configuradas.'
+            : 'Dica: marque quais questões são abertas na aba "2. Gabaritos & Valores" para destacá-las aqui.';
+    }
+
+    function toggleVoidQuestion(qIdx) {
+        if (!lastDetection) return;
+        lastDetection.voided[qIdx] = !lastDetection.voided[qIdx];
+        renderVoidButtons();
+        recalculateCurrentDetection();
+    }
+
+    function recalculateCurrentDetection() {
+        if (!lastDetection) return;
+        let score = 0;
+        let hits = 0;
+        let displayAnswers = [];
+        let voidedList = [];
+
+        for (let i = 0; i < 10; i++) {
+            const ans = lastDetection.rawAnswers[i];
+            const correctOpt = config.keys[lastDetection.type][i];
+
+            if (lastDetection.voided[i]) {
+                displayAnswers.push(`${ans}(Z)`);
+                voidedList.push(`Q${String(i + 1).padStart(2, '0')}`);
+            } else {
+                displayAnswers.push(ans);
+                if (ans === correctOpt) {
+                    score += config.weights[i];
+                    hits++;
+                }
+            }
+        }
+
+        lastDetection.score = Number(score.toFixed(2));
+        lastDetection.hits = hits;
+        lastDetection.answers = displayAnswers.join(' ');
+        lastDetection.voidedText = voidedList.length > 0 ? voidedList.join(', ') : '-';
+
+        const voidInfo = voidedList.length > 0 
+            ? `<br><span style="color:var(--danger); font-size:0.88rem;"><strong>Zeradas (sem resolução):</strong> ${lastDetection.voidedText}</span>` 
+            : '';
+
+        document.getElementById('resultSummary').innerHTML = `
+            <strong>Prova Identificada:</strong> Tipo ${lastDetection.type}<br>
+            <strong>Nota Final:</strong> <span style="font-size:1.25rem; color:var(--primary); font-weight:bold;">${String(lastDetection.score).replace('.', ',')}</span> (${hits}/10 acertos)${voidInfo}<br>
+            <strong>Leitura:</strong> <code>${lastDetection.answers}</code>
+        `;
+    }
+
+    // --- SALVAR E EXPORTAR NOTAS ---
     function saveCurrentGrade() {
         if (!lastDetection) return;
         lastDetection.name = document.getElementById('studentName').value.trim() || 'Aluno sem nome';
-        grades.push(lastDetection);
+        grades.push({
+            name: lastDetection.name,
+            type: lastDetection.type,
+            score: lastDetection.score,
+            hits: lastDetection.hits,
+            voidedText: lastDetection.voidedText,
+            answers: lastDetection.answers
+        });
         localStorage.setItem('omr_grades', JSON.stringify(grades));
 
         document.getElementById('studentName').value = '';
         document.getElementById('resultPanel').style.display = 'none';
         document.getElementById('outputCanvas').style.display = 'none';
+        lastDetection = null;
         updateCount();
-        alert(`Nota de ${lastDetection.name} salva!`);
+        alert('Nota salva com sucesso!');
     }
 
     function renderGradesTable() {
@@ -400,6 +504,7 @@
                 <td>Tipo ${g.type}</td>
                 <td><strong>${String(g.score).replace('.', ',')}</strong></td>
                 <td>${g.hits}/10</td>
+                <td style="color:${g.voidedText && g.voidedText !== '-' ? '#dc2626' : 'inherit'}">${g.voidedText || '-'}</td>
                 <td><code>${g.answers}</code></td>
                 <td><button class="btn btn-danger" onclick="deleteGrade(${i})">X</button></td>
             </tr>
@@ -428,9 +533,9 @@
 
     function exportCSV() {
         if (grades.length === 0) return alert('Nenhuma nota salva para exportar.');
-        let csv = '\uFEFFAluno;Tipo de Prova;Nota;Acertos;Respostas Lidas\n';
+        let csv = '\uFEFFAluno;Tipo de Prova;Nota;Acertos;Questoes Zeradas;Respostas Lidas\n';
         grades.forEach(g => {
-            csv += `"${g.name}";Tipo ${g.type};${String(g.score).replace('.', ',')};${g.hits};"${g.answers}"\n`;
+            csv += `"${g.name}";Tipo ${g.type};${String(g.score).replace('.', ',')};${g.hits};"${g.voidedText || '-'}";"${g.answers}"\n`;
         });
         const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
